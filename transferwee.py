@@ -95,7 +95,9 @@ def download_url(url: str) -> Optional[str]:
             url,
             allow_redirects=True,
             headers={"User-Agent": WETRANSFER_USER_AGENT},
+            timeout=30,
         )
+        r.raise_for_status()
         logger.debug(f"Short URL {url} redirects to {r.url}")
         url = r.url
 
@@ -117,10 +119,9 @@ def download_url(url: str) -> Optional[str]:
     if recipient_id:
         j["recipient_id"] = recipient_id
     s = _prepare_session()
-    if not s:
-        raise ConnectionError("Could not prepare session")
-    r = s.post(WETRANSFER_DOWNLOAD_URL.format(transfer_id=transfer_id), json=j)
-    _close_session(s)
+    r = s.post(WETRANSFER_DOWNLOAD_URL.format(transfer_id=transfer_id), json=j, timeout=30)
+    r.raise_for_status()
+    s.close()
 
     j = r.json()
     return j.get("direct_link")
@@ -151,8 +152,7 @@ def download(url: str, file: str = "") -> None:
     logger.debug(f"Downloading {url}")
     dl_url = download_url(url)
     if not dl_url:
-        logger.error(f"Could not find direct link of {url}")
-        return None
+        raise ValueError(f"Could not find direct link of {url}")
     if not file:
         file = _file_unquote(urllib.parse.urlparse(dl_url).path.split("/")[-1])
 
@@ -176,7 +176,7 @@ def _file_name_and_size(file: str) -> Dict[str, Union[int, str]]:
     return {"item_type": "file", "name": filename, "size": filesize}
 
 
-def _prepare_session() -> Optional[requests.Session]:
+def _prepare_session() -> requests.Session:
     """Prepare a wetransfer.com session.
 
     Return a requests session that will always pass the required headers
@@ -190,7 +190,8 @@ def _prepare_session() -> Optional[requests.Session]:
             "x-requested-with": "XMLHttpRequest",
         }
     )
-    r = s.get("https://wetransfer.com/")
+    r = s.get("https://wetransfer.com/", timeout=30)
+    r.raise_for_status()
     m = re.search('name="csrf-token" content="([^"]+)"', r.text)
     if m:
         logger.debug(f"Setting x-csrf-token header to {m.group(1)}")
@@ -199,14 +200,6 @@ def _prepare_session() -> Optional[requests.Session]:
         logger.debug("Could not find any csrf-token")
 
     return s
-
-
-def _close_session(s: requests.Session) -> None:
-    """Close a wetransfer.com session.
-
-    Terminate wetransfer.com session.
-    """
-    s.close()
 
 
 def _prepare_email_upload(
@@ -231,7 +224,8 @@ def _prepare_email_upload(
         "ui_language": "en",
     }
 
-    r = session.post(WETRANSFER_UPLOAD_EMAIL_URL, json=j)
+    r = session.post(WETRANSFER_UPLOAD_EMAIL_URL, json=j, timeout=30)
+    r.raise_for_status()
     return r.json()
 
 
@@ -250,8 +244,9 @@ def _verify_email_upload(
     }
 
     r = session.post(
-        WETRANSFER_VERIFY_URL.format(transfer_id=transfer_id), json=j
+        WETRANSFER_VERIFY_URL.format(transfer_id=transfer_id), json=j, timeout=30
     )
+    r.raise_for_status()
     return r.json()
 
 
@@ -272,10 +267,12 @@ def _prepare_link_upload(
         "ui_language": "en",
     }
 
-    r = session.post(WETRANSFER_UPLOAD_LINK_URL, json=j)
+    r = session.post(WETRANSFER_UPLOAD_LINK_URL, json=j, timeout=30)
+    r.raise_for_status()
     return r.json()
 
 
+@functools.lru_cache
 def _storm_urls(
     authorization: str,
 ) -> Dict[str, str]:
@@ -331,6 +328,7 @@ def _storm_preflight(
             "Access-Control-Request-Method": "POST",
             "User-Agent": WETRANSFER_USER_AGENT,
         },
+        timeout=30,
     )
     r = requests.post(
         _storm_urls(authorization)["WETRANSFER_STORM_PREFLIGHT"],
@@ -339,7 +337,9 @@ def _storm_preflight(
             "Authorization": f"Bearer {authorization}",
             "User-Agent": WETRANSFER_USER_AGENT,
         },
+        timeout=30,
     )
+    r.raise_for_status()
     return r.json()
 
 
@@ -380,6 +380,7 @@ def _storm_prepare(authorization: str, filenames: List[str]) -> Dict[Any, Any]:
             "Access-Control-Request-Method": "POST",
             "User-Agent": WETRANSFER_USER_AGENT,
         },
+        timeout=30,
     )
     r = requests.post(
         _storm_urls(authorization)["WETRANSFER_STORM_BLOCK"],
@@ -389,7 +390,9 @@ def _storm_prepare(authorization: str, filenames: List[str]) -> Dict[Any, Any]:
             "Origin": "https://wetransfer.com",
             "User-Agent": WETRANSFER_USER_AGENT,
         },
+        timeout=30,
     )
+    r.raise_for_status()
     return r.json()
 
 
@@ -436,6 +439,7 @@ def _storm_finalize(
             "Access-Control-Request-Method": "POST",
             "User-Agent": WETRANSFER_USER_AGENT,
         },
+        timeout=30,
     )
 
     for i in range(0, 5):
@@ -447,6 +451,7 @@ def _storm_finalize(
                 "Origin": "https://wetransfer.com",
                 "User-Agent": WETRANSFER_USER_AGENT,
             },
+            timeout=30,
         )
         if r.status_code == 200:
             break
@@ -461,6 +466,7 @@ def _storm_finalize(
             )
             time.sleep(2**i)
 
+    r.raise_for_status()
     return r.json()
 
 
@@ -476,6 +482,7 @@ def _storm_upload(url: str, file: str) -> None:
             "Access-Control-Request-Method": "PUT",
             "User-Agent": WETRANSFER_USER_AGENT,
         },
+        timeout=30,
     )
     with open(file, "rb") as f:
         requests.put(
@@ -503,9 +510,9 @@ def _finalize_upload(
         "wants_storm": True,
     }
     r = session.put(
-        WETRANSFER_FINALIZE_URL.format(transfer_id=transfer_id), json=j
+        WETRANSFER_FINALIZE_URL.format(transfer_id=transfer_id), json=j, timeout=30
     )
-
+    r.raise_for_status()
     return r.json()
 
 
@@ -514,7 +521,7 @@ def upload(
     display_name: str = "",
     message: str = "",
     sender: Optional[str] = None,
-    recipients: Optional[List[str]] = [],
+    recipients: Optional[List[str]] = None,
 ) -> str:
     """Given a list of files upload them and return the corresponding URL.
 
@@ -533,6 +540,9 @@ def upload(
     Return the short URL of the transfer on success.
     """
 
+    if recipients is None:
+        recipients = []
+
     # Check that all files exists
     logger.debug("Checking that all files exists")
     for f in files:
@@ -549,8 +559,6 @@ def upload(
     logger.debug("Preparing to upload")
     transfer = None
     s = _prepare_session()
-    if not s:
-        raise ConnectionError("Could not prepare session")
     if sender and recipients:
         # email upload
         transfer = _prepare_email_upload(
@@ -595,7 +603,7 @@ def upload(
     )
     logger.debug(f"Finalizing upload with transfer id {transfer['id']}")
     shortened_url = _finalize_upload(transfer["id"], s)["shortened_url"]
-    _close_session(s)
+    s.close()
     return shortened_url
 
 
