@@ -607,7 +607,7 @@ def upload(
     return shortened_url
 
 
-if __name__ == "__main__":
+def main() -> None:
     from sys import exit
     import argparse
 
@@ -690,3 +690,7 @@ if __name__ == "__main__":
     if args.action == "upload":
         print(upload(args.files, args.n, args.m, args.f, args.t))
         exit(0)
+
+
+if __name__ == "__main__":
+    main()
